@@ -1,0 +1,28 @@
+[project]
+name = "merit-order"
+version = "0.1.0"
+description = "German day-ahead power prices: drivers, forecasts and their decision value"
+requires-python = ">=3.14"
+dependencies = [
+    "entsoe-py>=1.0",
+    "numpy",
+    "pandas",
+    "pyarrow",
+    "scikit-learn",
+    "scipy",
+    "matplotlib",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/merit_order"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: long-running replication of published results"]
