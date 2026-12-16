@@ -11,6 +11,7 @@ dependencies = [
     "scikit-learn",
     "scipy",
     "matplotlib",
+    "pvlib>=0.16.1",
 ]
 
 [dependency-groups]
@@ -26,3 +27,5 @@ packages = ["src/merit_order"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["slow: long-running replication of published results"]
+# pvlib 0.16 still calls a pandas attribute that pandas has deprecated; not our code.
+filterwarnings = ["ignore:DatetimeIndex.dayofyear is deprecated:DeprecationWarning", "ignore:DatetimeIndex.dayofyear is deprecated"]

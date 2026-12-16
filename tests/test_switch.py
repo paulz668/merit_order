@@ -6,7 +6,7 @@ import pytest
 
 from merit_order.data.switch import SWITCH_DATE, detect_resolution_switch, raw_price_resolutions
 
-EVIDENCE = Path(__file__).parent.parent / "docs/investigations/price-resolution-by-day.csv"
+EVIDENCE = Path(__file__).parent / "evidence/price-resolution-by-day.csv"
 
 
 def resolutions(*blocks: tuple[int, int]) -> pd.Series:

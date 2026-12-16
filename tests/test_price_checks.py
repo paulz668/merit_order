@@ -1,4 +1,5 @@
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 
@@ -27,7 +28,7 @@ def test_days_where_only_entsoe_is_missing_are_not_disputed():
 
 def test_exclusion_list_matches_the_recorded_cross_check():
     # Disputed days and days filled from the second source are both left out of evaluation.
-    recorded = pd.read_csv("docs/validation/price-cross-check-days.csv", parse_dates=["delivery_day"])
+    recorded = pd.read_csv(Path(__file__).parent / "evidence/price-cross-check-days.csv", parse_dates=["delivery_day"])
     assert {d.date() for d in recorded["delivery_day"]} == EVALUATION_EXCLUDED_DAYS
 
 
