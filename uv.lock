@@ -451,6 +451,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "entsoe-py" },
+    { name = "joblib" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
@@ -468,6 +469,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "entsoe-py", specifier = ">=1.0" },
+    { name = "joblib", specifier = ">=1.6.0" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },

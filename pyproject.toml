@@ -12,6 +12,7 @@ dependencies = [
     "scipy",
     "matplotlib",
     "pvlib>=0.16.1",
+    "joblib>=1.6.0",
 ]
 
 [dependency-groups]
