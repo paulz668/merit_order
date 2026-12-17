@@ -43,6 +43,10 @@ AVAILABILITY: dict[str, Callable[[pd.DatetimeIndex], pd.DatetimeIndex]] = {
     "wind_on_fc": _previous_day_at(18),
     "wind_off_fc": _previous_day_at(18),
     "solar_fc": _previous_day_at(18),
+    # Our own forecast (Task 5b): fixed an hour before gate closure (D-010).
+    "wind_on_fc_own": _previous_day_at(11),
+    "wind_off_fc_own": _previous_day_at(11),
+    "solar_fc_own": _previous_day_at(11),
     "load_act": _hour_after_period_end,
     "wind_on_act": _hour_after_period_end,
     "wind_off_act": _hour_after_period_end,

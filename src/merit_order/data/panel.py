@@ -27,6 +27,9 @@ SOURCES = {
 }
 
 
+OWN_FORECAST_COLUMNS = ["wind_on_fc_own", "wind_off_fc_own", "solar_fc_own"]
+
+
 def build_panel(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Combine raw frames from `fetch_dataset` into the 15-minute panel."""
     grid = _grid(raw)
@@ -36,6 +39,9 @@ def build_panel(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
             panel[name] = _to_quarter_hours(raw[dataset][column], grid)
         else:
             panel[name] = np.nan
+    # Our own wind and solar forecast (Task 5b) is added later; missing until then.
+    for name in OWN_FORECAST_COLUMNS:
+        panel[name] = np.nan
     days = local_day(grid)
     panel["product_resolution"] = np.where(days < SWITCH_DATE, 60, 15)
     # True where a missing ENTSO-E price was filled from the second source (price_checks.py).

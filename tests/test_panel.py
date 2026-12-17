@@ -112,3 +112,13 @@ def test_save_and_load_round_trip(tmp_path):
     p = build_panel(raw(date(2024, 6, 11), date(2024, 6, 11)))
     save_panel(p, tmp_path / "panel.parquet")
     pd.testing.assert_frame_equal(load_panel(tmp_path / "panel.parquet"), p, check_freq=False)
+
+
+def test_own_res_forecast_columns_exist_and_are_known_at_11():
+    # Filled by the own wind and solar forecast (Task 5b); missing until it exists.
+    p = build_panel(raw(date(2024, 6, 11), date(2024, 6, 12)))
+    day = delivery_day_index(date(2024, 6, 12))
+    for column in ["wind_on_fc_own", "wind_off_fc_own", "solar_fc_own"]:
+        assert p[column].isna().all()
+        known = AVAILABILITY[column](day)
+        assert (known == pd.Timestamp("2024-06-11 11:00", tz=TZ).tz_convert("UTC")).all()
