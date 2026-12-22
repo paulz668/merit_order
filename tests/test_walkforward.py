@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 from conftest import poison_after, synthetic_panel
 
-from merit_order.backtest.walkforward import run_backtest
-from merit_order.features.day_inputs import EXOG_WITHOUT_RES, DayInputs, daily_inputs_table, stack
+from merit_order.backtest.walkforward import Prepared, run_backtest
+from merit_order.features.day_inputs import EXOG_WITHOUT_RES, daily_inputs_table, stack
 from merit_order.models.base import Forecast
 from merit_order.timegrid import delivery_day_index, gate_closure
 
@@ -23,23 +23,29 @@ def run(make_model, data, start, end, **kwargs):
 
 
 # --- stub models ------------------------------------------------------------
+# Synthetic prices encode their day: slot 0 of a day costs (day ordinal * 1000). The first
+# feature is slot 0 of D-1, so a spy can recover each row's delivery day from X alone.
+
+
+def days_of(X: np.ndarray) -> list[date]:
+    return [date.fromordinal(int(v // 1000)) + timedelta(days=1) for v in X[:, 0]]
 
 
 @dataclass
 class SpyModel:
-    """Records the training days of each recalibration and the inputs of each forecast."""
+    """Records the training days of each fit and the days it was asked to forecast."""
 
     calibration_window: int | None = None
     name: str = "spy"
     recal_calls: list = field(default_factory=list)
-    predict_inputs: list = field(default_factory=list)
+    predict_days: list = field(default_factory=list)
 
-    def recalibrate(self, train: list[DayInputs]) -> None:
-        self.recal_calls.append([x.day for x in train])
+    def fit(self, X: np.ndarray, Y: np.ndarray) -> None:
+        self.recal_calls.append(days_of(X))
 
-    def predict(self, x: DayInputs) -> Forecast:
-        self.predict_inputs.append(x)
-        return Forecast(point=x.price_lags[0], quantiles=None)
+    def predict(self, X: np.ndarray) -> Forecast:
+        self.predict_days += days_of(X)
+        return Forecast(point=X[:, :96])
 
 
 class LstsqStub:
@@ -48,24 +54,18 @@ class LstsqStub:
     name = "lstsq"
     calibration_window = None
 
-    def recalibrate(self, train):
-        X, Y = stack(train)
+    def fit(self, X, Y):
         self.W = np.linalg.lstsq(X, Y, rcond=None)[0]
 
-    def predict(self, x):
-        X, _ = stack([_with_dummy_target(x)])
-        return Forecast(point=(X @ self.W)[0], quantiles=None)
-
-
-def _with_dummy_target(x: DayInputs) -> DayInputs:
-    return DayInputs(x.day, x.price_lags, x.exog, x.weekday, x.product_flag, np.zeros(96))
+    def predict(self, X):
+        return Forecast(point=X @ self.W)
 
 
 class QuantileStub(LstsqStub):
     name = "quantile"
 
-    def predict(self, x):
-        point = super().predict(x).point
+    def predict(self, X):
+        point = super().predict(X).point
         return Forecast(point=point, quantiles={q: point + (q - 0.5) for q in (0.1, 0.5, 0.9)})
 
 
@@ -79,19 +79,11 @@ class CountingFactory:
         class Counting(LstsqStub):
             name = "counting"
 
-            def recalibrate(self, train):
+            def fit(self, X, Y):
                 factory.recalibrations += 1
-                super().recalibrate(train)
+                super().fit(X, Y)
 
         return Counting()
-
-
-class Cheater(LstsqStub):
-    name = "cheater"
-
-    def predict(self, x):
-        assert x.target is None, "the model was shown the price it has to forecast"
-        return super().predict(x)
 
 
 # --- tests ------------------------------------------------------------------
@@ -119,12 +111,7 @@ def test_daily_recalibration_mode_for_replication():
 def test_days_between_recalibrations_use_their_own_inputs():
     spy = SpyModel()
     spy_run(spy, date(2024, 6, 3), date(2024, 6, 10))
-    assert [x.day for x in spy.predict_inputs] == [date(2024, 6, k) for k in range(3, 10)]
-
-
-def test_model_never_sees_the_target():
-    r = run(Cheater, panel(), date(2024, 6, 3), date(2024, 6, 5))
-    assert len(r) == 2 * 96
+    assert spy.predict_days == [date(2024, 6, k) for k in range(3, 10)]
 
 
 def test_calibration_window_limits_history():
@@ -170,9 +157,9 @@ def test_poisoned_future_does_not_change_predictions():
 
 def test_timings_recorded_once_per_day():
     r = run(LstsqStub, panel(), date(2024, 6, 3), date(2024, 6, 10))
-    per_day = r.groupby("day")[["recal_seconds", "predict_seconds"]].sum()
-    assert per_day.loc[date(2024, 6, 3), "recal_seconds"] > 0
-    assert (per_day.loc[date(2024, 6, 4):, "recal_seconds"] == 0).all()
+    per_day = r.groupby("day")[["fit_seconds", "predict_seconds"]].sum()
+    assert per_day.loc[date(2024, 6, 3), "fit_seconds"] > 0
+    assert (per_day.loc[date(2024, 6, 4):, "fit_seconds"] == 0).all()
     assert (per_day.predict_seconds > 0).all()
     # Only the first row of each day carries a time, so column sums give total cost.
     assert (r.groupby("day").predict_seconds.apply(lambda s: (s > 0).sum()) == 1).all()
@@ -192,11 +179,14 @@ def test_dst_day_predictions_have_real_length_and_real_truth():
     assert np.array_equal(r.sort_values("ts").y_true.to_numpy(), truth)
 
 
-def test_prepared_inputs_instead_of_panel():
+def test_prepared_arrays_instead_of_panel():
     days = [date(2024, 5, 8) + timedelta(days=i) for i in range(40)]
     inputs, _ = daily_inputs_table(panel(), days, exog_columns=EXOG)
-    r = run_backtest(LstsqStub, inputs, date(2024, 6, 3), date(2024, 6, 5), cache_dir=None)
+    X, Y = stack(inputs)
+    prepared = Prepared(days=[x.day for x in inputs], X=X, Y=Y)
+    r = run_backtest(LstsqStub, prepared, date(2024, 6, 3), date(2024, 6, 5), cache_dir=None)
     assert len(r) == 2 * 96 and r.ts.isna().all()
+    assert np.array_equal(r.y_true.to_numpy(), Y[[days.index(date(2024, 6, 3)), days.index(date(2024, 6, 4))]].ravel())
 
 
 def test_parallel_equals_serial_and_cache_reused(tmp_path):

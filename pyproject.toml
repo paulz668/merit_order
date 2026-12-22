@@ -13,6 +13,9 @@ dependencies = [
     "matplotlib",
     "pvlib>=0.16.1",
     "joblib>=1.6.0",
+    "keras>=3.16.0",
+    "optuna>=5.1.0",
+    "torch>=2.16.0",
 ]
 
 [dependency-groups]
@@ -28,5 +31,18 @@ packages = ["src/merit_order"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["slow: long-running replication of published results"]
+# Slow tests run only when asked for: uv run pytest -m slow
+addopts = "-m 'not slow'"
 # pvlib 0.16 still calls a pandas attribute that pandas has deprecated; not our code.
-filterwarnings = ["ignore:DatetimeIndex.dayofyear is deprecated:DeprecationWarning", "ignore:DatetimeIndex.dayofyear is deprecated"]
+# Keras 3's PyTorch backend converts tensors with an old numpy call; not our code.
+filterwarnings = ["ignore:__array__ implementation doesn't accept a copy keyword:DeprecationWarning", "ignore:DatetimeIndex.dayofyear is deprecated:DeprecationWarning", "ignore:DatetimeIndex.dayofyear is deprecated"]
+
+# PyTorch CPU-only build (about 200 MB instead of several GB of GPU libraries).
+# It is the Keras 3 backend for the DNN (D-018); this machine has no GPU.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
