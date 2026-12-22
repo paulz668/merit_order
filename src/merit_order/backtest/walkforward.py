@@ -58,7 +58,7 @@ def run_backtest(
     `data` is the panel, or prepared arrays (the paper's benchmark data). Returns one row per
     real period (92/96/100 per day; one per slot for prepared inputs). Cost columns carry a time
     only on the first row of a day, so summing a column gives the total. Skipped days and their
-    reasons are in `result.attrs["skipped"]`.
+    reasons are in `result.attrs["skipped"]`, a list of {"day", "model", "reason"} records.
 
     `history_policy` applies when a model's window reaches back before the data starts:
     "all_available" trains on what exists and records `effective_window_days`; "skip" leaves
@@ -78,7 +78,7 @@ def run_backtest(
         train = [d for d, row in rows.items() if lo <= d < recal_day and row is not None]
         short = window is not None and recal_day - timedelta(days=window) < history_start
         reason = None
-        if not train:
+        if not train and window != 0:  # a window of 0 days (naive models) learns nothing
             reason = "no training data"
         elif short and history_policy == "skip":
             reason = "history shorter than calibration window"
@@ -91,12 +91,14 @@ def run_backtest(
             else:
                 predict.append(d)
         if predict:
+            # Models with a 0-day window get empty training arrays of the right width.
+            x0, y0 = rows[predict[0]]
             blocks.append(
                 Block(
                     recal_day=recal_day,
-                    X_train=np.stack([rows[d][0] for d in train]),
-                    Y_train=np.stack([rows[d][1] for d in train]),
-                    first_train_day=train[0],
+                    X_train=np.stack([rows[d][0] for d in train]) if train else np.empty((0, len(x0))),
+                    Y_train=np.stack([rows[d][1] for d in train]) if train else np.empty((0, len(y0))),
+                    first_train_day=train[0] if train else recal_day,
                     days=predict,
                     X=np.stack([rows[d][0] for d in predict]),
                     truth=[_truth(data, d, rows[d][1]) for d in predict],
@@ -114,7 +116,9 @@ def run_backtest(
     result = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=COLUMNS)
     skipped_frame = pd.DataFrame(skipped, columns=["day", "reason"])
     skipped_frame.insert(1, "model", probe.name)
-    result.attrs["skipped"] = skipped_frame
+    # Stored as plain records, not a DataFrame: pandas compares attrs when results of several
+    # models are concatenated, and comparing DataFrames there raises an error.
+    result.attrs["skipped"] = skipped_frame.to_dict("records")
     if skipped_path is not None and not skipped_frame.empty:
         skipped_path.parent.mkdir(parents=True, exist_ok=True)
         skipped_frame.to_csv(skipped_path, mode="a", header=not skipped_path.exists(), index=False)

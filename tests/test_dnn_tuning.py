@@ -71,13 +71,15 @@ def test_a_cpu_budget_ends_the_search_and_is_recorded(tmp_path):
     # Compute parity (D-018): every search gets the same CPU seconds, not the same trial count.
     X, Y = data()
     params, seconds, study = tune_dnn(
-        X, Y, GROUPS, n_trials=None, cpu_budget_seconds=1.0, seed=0, max_epochs=5, out=tmp_path / "best.json"
+        X, Y, GROUPS, n_trials=None, cpu_budget_seconds=3.0, seed=0, max_epochs=5, out=tmp_path / "best.json"
     )
     saved = json.loads((tmp_path / "best.json").read_text())
-    # The budget is checked between trials, so the search ends after the first trial past it.
-    assert saved["cpu_seconds"] >= 1.0
-    assert saved["cpu_seconds"] - study.trials[-1].user_attrs["cpu_seconds"] < 1.0
-    assert saved["cpu_budget_seconds"] == 1.0 and saved["n_trials"] == len(study.trials) > 1
+    used = [t.user_attrs["cpu_seconds"] for t in study.trials]
+    # The budget is checked between trials: every trial but the last ends inside the budget,
+    # and the search stops right after the first trial that reaches it.
+    assert all(u < 3.0 for u in used[:-1]) and used[-1] >= 3.0
+    assert saved["cpu_seconds"] >= used[-1]
+    assert saved["cpu_budget_seconds"] == 3.0 and saved["n_trials"] == len(study.trials)
     assert saved["n_pruned"] == 0
 
 

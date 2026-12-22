@@ -14,6 +14,12 @@ Samplers: "tpe" (Tree-structured Parzen Estimator, the algorithm the paper used 
 or "gp" (Gaussian-process Bayesian optimisation). Pruner "hyperband" stops trials whose
 validation MAE after a given number of epochs is poor compared with other trials at the same
 epoch (Optuna's version of Hyperband); "none" trains every trial to its end.
+
+Compute parity (D-018): searches can be given the same CPU-time budget instead of the same
+number of trials, so a method that stops weak trials early can spend the saved time on more
+trials. CPU time (all threads of this process) is used rather than wall-clock time, because it
+does not depend on how busy the machine is when several searches run side by side. The budget
+is checked between trials, so a search overshoots it by at most one trial.
 """
 
 import json
@@ -74,14 +80,22 @@ def tune_dnn(
     X: np.ndarray,
     Y: np.ndarray,
     groups: dict[str, np.ndarray],
-    n_trials: int,
+    n_trials: int | None,
     seed: int,
     sampler: str = "tpe",
     pruner: str = "none",
     max_epochs: int = 1000,
     out: Path | None = None,
+    cpu_budget_seconds: float | None = None,
 ) -> tuple[DNNHyperparams, float, optuna.Study]:
-    """Search on (X, Y) only; returns the best hyperparameters, wall-clock seconds and the study."""
+    """Search on (X, Y) only; returns the best hyperparameters, wall-clock seconds and the study.
+
+    The search ends after `n_trials` trials or once `cpu_budget_seconds` of CPU time are used,
+    whichever comes first. At least one of the two must be given: Optuna would otherwise
+    search forever.
+    """
+    if n_trials is None and cpu_budget_seconds is None:
+        raise ValueError("give n_trials, cpu_budget_seconds or both")
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     study = optuna.create_study(direction="minimize", sampler=_sampler(sampler, seed), pruner=_pruner(pruner, max_epochs))
 
@@ -93,12 +107,23 @@ def tune_dnn(
 
         model = DNN(params_from_trial(trial, groups), groups, None, max_epochs=max_epochs,
                     split_seed=SPLIT_SEED, on_epoch=report)
-        model.fit(X, Y)
-        return model.validation_mae()
+        try:
+            model.fit(X, Y)
+            return model.validation_mae()
+        finally:
+            # CPU time used by the search so far, recorded while the trial (pruned or not) is open.
+            trial.set_user_attr("cpu_seconds", time.process_time() - cpu_start)
 
     start = time.perf_counter()
-    study.optimize(objective, n_trials=n_trials)
+    cpu_start = time.process_time()
+
+    def stop_at_budget(study: optuna.Study, trial: optuna.trial.FrozenTrial) -> None:
+        if cpu_budget_seconds is not None and time.process_time() - cpu_start >= cpu_budget_seconds:
+            study.stop()
+
+    study.optimize(objective, n_trials=n_trials, callbacks=[stop_at_budget])
     seconds = time.perf_counter() - start
+    cpu_seconds = time.process_time() - cpu_start
     best = params_from_trial(optuna.trial.FixedTrial(study.best_params), groups)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +131,10 @@ def tune_dnn(
             "params": asdict(best),
             "best_validation_mae": study.best_value,
             "seconds": seconds,
-            "n_trials": n_trials,
+            "cpu_seconds": cpu_seconds,
+            "cpu_budget_seconds": cpu_budget_seconds,
+            "n_trials": len(study.trials),
+            "n_pruned": sum(t.state == optuna.trial.TrialState.PRUNED for t in study.trials),
             "sampler": sampler,
             "pruner": pruner,
             "seed": seed,

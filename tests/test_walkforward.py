@@ -135,7 +135,7 @@ def test_short_history_can_skip_instead():
     r = run(lambda: SpyModel(calibration_window=1456), data, date(2020, 1, 6), date(2020, 1, 7),
             history_policy="skip")
     assert r.empty
-    assert r.attrs["skipped"]["day"].tolist() == [date(2020, 1, 6)]
+    assert [s["day"] for s in r.attrs["skipped"]] == [date(2020, 1, 6)]
 
 
 def test_skipped_days_reported():
@@ -144,7 +144,7 @@ def test_skipped_days_reported():
     r = run(LstsqStub, data, date(2024, 6, 5), date(2024, 6, 14))
     # 5 June lacks its target; 6, 7, 8 and 12 June lack it as a lag.
     expected = [date(2024, 6, d) for d in (5, 6, 7, 8, 12)]
-    assert r.attrs["skipped"]["day"].tolist() == expected
+    assert [s["day"] for s in r.attrs["skipped"]] == expected
     assert sorted(set(r.day)) == [date(2024, 6, d) for d in (9, 10, 11, 13)]
 
 
@@ -198,3 +198,23 @@ def test_parallel_equals_serial_and_cache_reused(tmp_path):
     for _ in range(2):
         run(f, data, date(2024, 6, 3), date(2024, 6, 10), cache_dir=tmp_path)
     assert f.recalibrations == 1
+
+
+def test_results_of_several_models_can_be_combined():
+    # Evaluation concatenates models' results; pandas compares their attrs while doing so,
+    # which fails if the skipped days are stored as a DataFrame.
+    data = panel()
+    data.loc[delivery_day_index(date(2024, 6, 5)), "price"] = np.nan
+    a = run(LstsqStub, data, date(2024, 6, 5), date(2024, 6, 14))
+    b = run(LstsqStub, data, date(2024, 6, 9), date(2024, 6, 14))
+    both = pd.concat([a, b], ignore_index=True)
+    assert len(both) == len(a) + len(b)
+
+
+def test_models_without_training_are_backtested():
+    # A calibration window of 0 days (the naive benchmarks) needs no training data.
+    from merit_order.models.naive import SeasonalNaive
+
+    r = run(SeasonalNaive, panel(), date(2024, 6, 10), date(2024, 6, 17))
+    assert sorted(set(r.day)) == [date(2024, 6, d) for d in range(10, 17)]
+    assert r.attrs["skipped"] == []
